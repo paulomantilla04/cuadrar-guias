@@ -1,9 +1,20 @@
 import ExcelJS from "exceljs"
 
 import { awbKey, cellToString, isProbablyLegacyXls, isProbablyZip, normalizeHeader } from "./cell-utils"
-import type { SorteoAwbGroup, SorteoDataset, SorteoRow } from "./types"
+import {
+  MissingColumnsError,
+  type ColumnMappingContext,
+  type ColumnParseOptions,
+  type CustomColumnAliases,
+  type MappableColumnField,
+  type SorteoAwbGroup,
+  type SorteoDataset,
+  type SorteoRow,
+} from "./types"
 
 type SorteoField = "awb" | "cn35" | "tracking" | "caja" | "destino"
+
+const SORTEO_FIELDS: SorteoField[] = ["awb", "cn35", "tracking", "caja", "destino"]
 
 const REQUIRED_LABELS: Record<SorteoField, string> = {
   awb: "AWB",
@@ -13,16 +24,24 @@ const REQUIRED_LABELS: Record<SorteoField, string> = {
   destino: "DESTINO",
 }
 
-function classifyHeader(raw: string): SorteoField | null {
+function classifyHeader(raw: string, customAliases?: CustomColumnAliases): SorteoField | null {
   const h = normalizeHeader(raw)
   if (!h) return null
-  if (h === "awb" || h === "awb (guia)" || h === "guia" || h === "awb guia") return "awb"
-  if (h === "cn35" || h === "cn 35") return "cn35"
-  if (h === "tracking number" || h === "tracking" || h === "tracking no" || h === "tracking #") {
+  const custom = customAliases?.sorteo?.[h]
+  if (custom && custom !== "index") return custom
+  if (h === "awb" || h === "mawb" || h === "guia" || /\b(m?awb|guia)\b/.test(h)) return "awb"
+  if (h === "cn35" || h === "cn 35" || h === "cn-35" || h === "saca" || h === "contenedor" || /\bcn\s*-?\s*35\b/.test(h)) {
+    return "cn35"
+  }
+  if (h === "tracking number" || h === "tracking" || h === "rastreo" || /\b(tracking|rastreo)\b/.test(h)) {
     return "tracking"
   }
-  if (h === "caja" || h === "estatus caja") return "caja"
-  if (h === "destino") return "destino"
+  if (h === "caja" || h === "estatus caja" || h === "status caja" || h === "estado caja" || /\b(caja|estatus|status)\b/.test(h)) {
+    return "caja"
+  }
+  if (h === "destino" || h === "paqueteria" || h === "carrier" || /\b(destino|paqueteria|carrier)\b/.test(h)) {
+    return "destino"
+  }
   return null
 }
 
@@ -35,14 +54,14 @@ interface HeaderMatch {
 
 const HEADER_SCAN_ROWS = 15
 
-function findHeader(ws: ExcelJS.Worksheet): HeaderMatch | null {
+function findHeader(ws: ExcelJS.Worksheet, customAliases?: CustomColumnAliases): HeaderMatch | null {
   let best: HeaderMatch | null = null
   const maxRow = Math.min(ws.rowCount, HEADER_SCAN_ROWS)
   for (let r = 1; r <= maxRow; r++) {
     const row = ws.getRow(r)
     const found: Partial<Record<SorteoField, number[]>> = {}
     row.eachCell({ includeEmpty: false }, (cell, col) => {
-      const field = classifyHeader(cellToString(cell.value))
+      const field = classifyHeader(cellToString(cell.value), customAliases)
       if (field) (found[field] ??= []).push(col)
     })
     const fields = Object.keys(found) as SorteoField[]
@@ -70,6 +89,64 @@ function findHeader(ws: ExcelJS.Worksheet): HeaderMatch | null {
   return best
 }
 
+function pickCandidateRowNumber(ws: ExcelJS.Worksheet, header: HeaderMatch | null): number {
+  if (header) return header.rowNumber
+  const maxRow = Math.min(ws.rowCount, HEADER_SCAN_ROWS)
+  let bestRow = 1
+  let bestCount = 0
+  for (let r = 1; r <= maxRow; r++) {
+    let count = 0
+    ws.getRow(r).eachCell({ includeEmpty: false }, (cell) => {
+      if (cellToString(cell.value).trim() !== "") count += 1
+    })
+    if (count > bestCount) {
+      bestCount = count
+      bestRow = r
+    }
+  }
+  return bestRow
+}
+
+function buildSorteoMappingContext(
+  ws: ExcelJS.Worksheet,
+  fileName: string,
+  rowNumber: number,
+  columns: Partial<Record<SorteoField, number>>,
+  missingFields: MappableColumnField[],
+): ColumnMappingContext | null {
+  const maxCols = ws.columnCount
+  if (maxCols < 2 || ws.rowCount < 2) return null
+
+  const headerRow = ws.getRow(rowNumber)
+  const headers = Array.from({ length: maxCols }, (_, i) => cellToString(headerRow.getCell(i + 1).value).trim())
+  if (headers.filter((h) => h !== "").length < 2) return null
+
+  const previewRows: string[][] = []
+  for (let r = rowNumber + 1; r <= ws.rowCount && previewRows.length < 3; r++) {
+    const row = ws.getRow(r)
+    if (!row.hasValues) continue
+    const cells = Array.from({ length: maxCols }, (_, i) => cellToString(row.getCell(i + 1).value))
+    if (cells.some((c) => c.trim() !== "")) previewRows.push(cells)
+  }
+  if (previewRows.length === 0) return null
+
+  const detectedColumns: Partial<Record<MappableColumnField, number>> = {}
+  for (const field of SORTEO_FIELDS) {
+    const col = columns[field]
+    if (col && col > 0) detectedColumns[field] = col - 1
+  }
+
+  return {
+    kind: "sorteo",
+    fileName,
+    headerRowIndex: rowNumber - 1,
+    headers,
+    previewRows,
+    detectedColumns,
+    missingFields,
+  }
+}
+
 async function loadWorkbook(buffer: ArrayBuffer, fileName: string): Promise<ExcelJS.Workbook> {
   if (isProbablyLegacyXls(buffer)) {
     throw new Error(
@@ -88,15 +165,20 @@ async function loadWorkbook(buffer: ArrayBuffer, fileName: string): Promise<Exce
   return wb
 }
 
-export async function parseSorteoBuffer(buffer: ArrayBuffer, fileName: string): Promise<SorteoDataset> {
+export async function parseSorteoBuffer(
+  buffer: ArrayBuffer,
+  fileName: string,
+  options?: ColumnParseOptions,
+): Promise<SorteoDataset> {
   const wb = await loadWorkbook(buffer, fileName)
 
-  let chosen: { ws: ExcelJS.Worksheet; header: HeaderMatch } | null = null
+  let chosen: { ws: ExcelJS.Worksheet; header: HeaderMatch | null } | null = null
   for (const ws of wb.worksheets) {
-    const header = findHeader(ws)
-    if (!header) continue
-    if (!chosen || header.score > chosen.header.score) chosen = { ws, header }
-    if (header.score === 5) break
+    const header = findHeader(ws, options?.customAliases)
+    if (!chosen || (header?.score ?? 0) > (chosen.header?.score ?? -1)) {
+      chosen = { ws, header }
+    }
+    if (header?.score === 5) break
   }
 
   if (!chosen) {
@@ -105,14 +187,46 @@ export async function parseSorteoBuffer(buffer: ArrayBuffer, fileName: string): 
     )
   }
 
-  const { ws, header } = chosen
-  const missing = (Object.keys(REQUIRED_LABELS) as SorteoField[]).filter((f) => !header.columns[f])
+  const { ws } = chosen
+  let header = chosen.header
+
+  if (options?.columnOverrides) {
+    const rowNumber = options.headerRowIndex !== undefined ? options.headerRowIndex + 1 : pickCandidateRowNumber(ws, header)
+    const columns: Record<SorteoField, number> = {
+      awb: header?.columns.awb ?? 0,
+      cn35: header?.columns.cn35 ?? 0,
+      tracking: header?.columns.tracking ?? 0,
+      caja: header?.columns.caja ?? 0,
+      destino: header?.columns.destino ?? 0,
+    }
+    for (const field of SORTEO_FIELDS) {
+      const override = options.columnOverrides[field]
+      if (override !== undefined && override >= 0) columns[field] = override + 1
+    }
+    header = {
+      rowNumber,
+      columns,
+      hadDuplicatedTrackingCol: header?.hadDuplicatedTrackingCol ?? false,
+      score: SORTEO_FIELDS.filter((f) => columns[f] > 0).length,
+    }
+  }
+
+  if (!header) {
+    const message = `"${fileName}" no parece un Sorteo: no se encontraron las columnas AWB, CN35, TRACKING NUMBER, CAJA y DESTINO.`
+    const rowNumber = pickCandidateRowNumber(ws, null)
+    const context = buildSorteoMappingContext(ws, fileName, rowNumber, {}, [...SORTEO_FIELDS])
+    if (context) throw new MissingColumnsError(message, context)
+    throw new Error(message)
+  }
+
+  const missing = SORTEO_FIELDS.filter((f) => !header.columns[f])
   if (missing.length > 0) {
-    throw new Error(
-      `Al Sorteo "${fileName}" le faltan columnas obligatorias: ${missing
-        .map((f) => REQUIRED_LABELS[f])
-        .join(", ")}.`,
-    )
+    const message = `Al Sorteo "${fileName}" le faltan columnas obligatorias: ${missing
+      .map((f) => REQUIRED_LABELS[f])
+      .join(", ")}.`
+    const context = buildSorteoMappingContext(ws, fileName, header.rowNumber, header.columns, missing)
+    if (context) throw new MissingColumnsError(message, context)
+    throw new Error(message)
   }
 
   const rows: SorteoRow[] = []
