@@ -1,10 +1,19 @@
-import { Geist, Geist_Mono, Montserrat } from "next/font/google"
+import type { Metadata } from "next"
+import { Geist_Mono, Montserrat } from "next/font/google"
 
 import "./globals.css"
 import { ThemeProvider } from "@/components/theme-provider"
-import { cn } from "@/lib/utils";
+import { Toaster } from "@/components/ui/sonner"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { cn } from "@/lib/utils"
 
-const montserrat = Montserrat({subsets:['latin'],variable:'--font-sans'})
+export const metadata: Metadata = {
+  title: "Cuadre de Guías",
+  description:
+    "Conciliación de guías (AWB) entre archivo de Sorteo y desgloses del sistema.",
+}
+
+const montserrat = Montserrat({ subsets: ["latin"], variable: "--font-sans" })
 
 const fontMono = Geist_Mono({
   subsets: ["latin"],
@@ -18,12 +27,15 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
+      lang="es"
       suppressHydrationWarning
       className={cn("antialiased", fontMono.variable, "font-sans", montserrat.variable)}
     >
       <body>
-        <ThemeProvider>{children}</ThemeProvider>
+        <ThemeProvider>
+          <TooltipProvider>{children}</TooltipProvider>
+          <Toaster />
+        </ThemeProvider>
       </body>
     </html>
   )
