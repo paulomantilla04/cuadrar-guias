@@ -134,3 +134,38 @@ export interface ReconciliationResult {
   duplicateTrackingsInDesglose: string[];
   hasMixedAwbsWarning: boolean;
 }
+
+export type ColumnMappingKind = "sorteo" | "desglose";
+
+export type MappableColumnField = "index" | "awb" | "cn35" | "tracking" | "destino" | "caja";
+
+export interface CustomColumnAliases {
+  sorteo?: Record<string, MappableColumnField>;
+  desglose?: Record<string, MappableColumnField>;
+}
+
+export interface ColumnParseOptions {
+  columnOverrides?: Partial<Record<MappableColumnField, number>>;
+  headerRowIndex?: number;
+  customAliases?: CustomColumnAliases;
+}
+
+export interface ColumnMappingContext {
+  kind: ColumnMappingKind;
+  fileName: string;
+  headerRowIndex: number;
+  headers: string[];
+  previewRows: string[][];
+  detectedColumns: Partial<Record<MappableColumnField, number>>;
+  missingFields: MappableColumnField[];
+}
+
+export class MissingColumnsError extends Error {
+  readonly context: ColumnMappingContext;
+
+  constructor(message: string, context: ColumnMappingContext) {
+    super(message);
+    this.name = "MissingColumnsError";
+    this.context = context;
+  }
+}
