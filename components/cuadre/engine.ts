@@ -4,23 +4,78 @@ import {
   exportAllSquaredZip,
   exportSquaredGuideXlsx,
   matchDesgloseToSorteo,
+  normalizeHeader,
   parseDesgloseBuffer,
   parseSorteoBuffer,
   reconcileGuide,
   verifyDesgloseForAwb,
+  type ColumnMappingKind,
+  type ColumnParseOptions,
+  type CustomColumnAliases,
   type DesgloseDataset,
   type FileMatchCheck,
   type FileMatchStatus,
+  type MappableColumnField,
   type ReconciliationResult,
   type SorteoDataset,
 } from "@/lib/reconciler"
 
-export async function readSorteo(file: File): Promise<SorteoDataset> {
-  return parseSorteoBuffer(await file.arrayBuffer(), file.name)
+const ALIAS_STORAGE_KEY = "cuadre-guias:column-aliases:v1"
+
+export function loadColumnAliases(): CustomColumnAliases {
+  if (typeof window === "undefined") return {}
+  try {
+    const raw = window.localStorage.getItem(ALIAS_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as CustomColumnAliases
+    if (!parsed || typeof parsed !== "object") return {}
+    return parsed
+  } catch {
+    return {}
+  }
 }
 
-export async function readDesglose(file: File): Promise<DesgloseDataset> {
-  return parseDesgloseBuffer(await file.arrayBuffer(), file.name)
+export function saveColumnAliases(
+  kind: ColumnMappingKind,
+  headers: string[],
+  overrides: Partial<Record<MappableColumnField, number>>
+): CustomColumnAliases {
+  const current = loadColumnAliases()
+  const nextBucket: Record<string, MappableColumnField> = { ...(current[kind] ?? {}) }
+  for (const [field, col] of Object.entries(overrides)) {
+    if (col === undefined || col < 0) continue
+    const normalized = normalizeHeader(headers[col] ?? "")
+    if (normalized) nextBucket[normalized] = field as MappableColumnField
+  }
+  const updated: CustomColumnAliases = { ...current, [kind]: nextBucket }
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(ALIAS_STORAGE_KEY, JSON.stringify(updated))
+    } catch {
+      return updated
+    }
+  }
+  return updated
+}
+
+export async function readSorteo(
+  file: File,
+  options?: ColumnParseOptions
+): Promise<SorteoDataset> {
+  return parseSorteoBuffer(await file.arrayBuffer(), file.name, {
+    ...options,
+    customAliases: options?.customAliases ?? loadColumnAliases(),
+  })
+}
+
+export async function readDesglose(
+  file: File,
+  options?: ColumnParseOptions
+): Promise<DesgloseDataset> {
+  return parseDesgloseBuffer(await file.arrayBuffer(), file.name, {
+    ...options,
+    customAliases: options?.customAliases ?? loadColumnAliases(),
+  })
 }
 
 export function checkForAwb(
@@ -126,6 +181,10 @@ export function squaredFileName(result: ReconciliationResult) {
 
 export function isSpreadsheet(file: File) {
   return /\.(xlsx|xlsm|xls)$/i.test(file.name)
+}
+
+export function isDesgloseFile(file: File) {
+  return /\.(xlsx|xlsm|xls|htm|html)$/i.test(file.name)
 }
 
 export const MATCH_STATUS_LABEL: Record<FileMatchStatus, string> = {

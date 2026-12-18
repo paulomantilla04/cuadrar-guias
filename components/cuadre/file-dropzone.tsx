@@ -5,7 +5,7 @@ import { RiUploadCloud2Line, RiLoader4Line } from "@remixicon/react"
 
 import { cn } from "@/lib/utils"
 
-export const DESGLOSE_ACCEPT = ".xls,.xlsx"
+export const DESGLOSE_ACCEPT = ".xls,.xlsx,.htm,.html"
 export const SORTEO_ACCEPT = ".xlsx,.xlsm,.xls"
 
 interface UseFileDropOptions {
