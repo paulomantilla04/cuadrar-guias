@@ -38,7 +38,7 @@ export function awbKey(value: string): string {
 
 export function stripExcelExtension(fileName: string): string {
   const base = fileName.split(/[\\/]/).pop() ?? fileName
-  return base.replace(/\.(xlsx|xlsm|xls)$/i, "")
+  return base.replace(/\.(xlsx|xlsm|xls|html|htm)$/i, "")
 }
 
 export function isProbablyZip(buffer: ArrayBuffer): boolean {
