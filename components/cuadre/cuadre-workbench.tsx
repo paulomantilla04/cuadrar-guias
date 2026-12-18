@@ -4,10 +4,14 @@ import * as React from "react"
 import { RiCloseLine, RiErrorWarningLine } from "@remixicon/react"
 import { toast } from "sonner"
 
-import type {
-  DesgloseDataset,
-  ReconciliationResult,
-  SorteoDataset,
+import {
+  MissingColumnsError,
+  type ColumnMappingContext,
+  type ColumnParseOptions,
+  type DesgloseDataset,
+  type MappableColumnField,
+  type ReconciliationResult,
+  type SorteoDataset,
 } from "@/lib/reconciler"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -20,18 +24,21 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 
+import { ColumnMappingDialog } from "./column-mapping-dialog"
 import {
   checkAgainstSorteo,
   checkForAwb,
   errorMessage,
   exportAll,
   exportGuide,
+  isDesgloseFile,
   isSpreadsheet,
   readDesglose,
   readSorteo,
   reconcile,
   resolveMatchedAwb,
   saveBlob,
+  saveColumnAliases,
 } from "./engine"
 import { DESGLOSE_ACCEPT, FileDropzone } from "./file-dropzone"
 import { GuideDetail } from "./guide-detail"
@@ -52,6 +59,13 @@ interface BulkRejection {
   detectedAwbs: string[]
 }
 
+interface MappingQueueItem {
+  id: string
+  file: File
+  context: ColumnMappingContext
+  targetAwb: string | null
+}
+
 export function CuadreWorkbench() {
   const [sorteo, setSorteo] = React.useState<SorteoDataset | null>(null)
   const [loadingSorteo, setLoadingSorteo] = React.useState(false)
@@ -65,8 +79,24 @@ export function CuadreWorkbench() {
   const [busyAwbs, setBusyAwbs] = React.useState<Set<string>>(() => new Set())
   const [bulkBusy, setBulkBusy] = React.useState(false)
   const [bulkRejections, setBulkRejections] = React.useState<BulkRejection[]>([])
+  const [mappingQueue, setMappingQueue] = React.useState<MappingQueueItem[]>([])
   const [downloadingAwb, setDownloadingAwb] = React.useState<string | null>(null)
   const [exportingAll, setExportingAll] = React.useState(false)
+
+  const enqueueMapping = React.useCallback(
+    (file: File, context: ColumnMappingContext, targetAwb: string | null) => {
+      setMappingQueue((prev) => [
+        ...prev,
+        {
+          id: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          file,
+          context,
+          targetAwb,
+        },
+      ])
+    },
+    []
+  )
 
   const setAwbBusy = React.useCallback((awb: string, busy: boolean) => {
     setBusyAwbs((prev) => {
@@ -92,30 +122,37 @@ export function CuadreWorkbench() {
     []
   )
 
-  const handleSorteoFile = React.useCallback(async (file: File) => {
-    if (!isSpreadsheet(file)) {
-      setSorteoError("Selecciona un archivo de Excel (.xlsx o .xls).")
-      return
-    }
-    setLoadingSorteo(true)
-    setSorteoError(null)
-    try {
-      const dataset = await readSorteo(file)
-      setSorteo(dataset)
-      setResults({})
-      setPending({})
-      setBulkRejections([])
-      setSelectedAwb(dataset.awbGroups[0]?.awb ?? null)
-      setMobileDetailOpen(false)
-      toast.success(
-        `Sorteo cargado · ${plural(dataset.awbGroups.length, "guía", "guías")}`
-      )
-    } catch (error) {
-      setSorteoError(errorMessage(error))
-    } finally {
-      setLoadingSorteo(false)
-    }
-  }, [])
+  const handleSorteoFile = React.useCallback(
+    async (file: File, options?: ColumnParseOptions) => {
+      if (!isSpreadsheet(file)) {
+        setSorteoError("Selecciona un archivo de Excel (.xlsx o .xls).")
+        return
+      }
+      setLoadingSorteo(true)
+      setSorteoError(null)
+      try {
+        const dataset = await readSorteo(file, options)
+        setSorteo(dataset)
+        setResults({})
+        setPending({})
+        setBulkRejections([])
+        setSelectedAwb(dataset.awbGroups[0]?.awb ?? null)
+        setMobileDetailOpen(false)
+        toast.success(
+          `Sorteo cargado · ${plural(dataset.awbGroups.length, "guía", "guías")}`
+        )
+      } catch (error) {
+        if (error instanceof MissingColumnsError && !options?.columnOverrides) {
+          enqueueMapping(file, error.context, null)
+        } else {
+          setSorteoError(errorMessage(error))
+        }
+      } finally {
+        setLoadingSorteo(false)
+      }
+    },
+    [enqueueMapping]
+  )
 
   const handleReset = React.useCallback(() => {
     setSorteo(null)
@@ -123,22 +160,17 @@ export function CuadreWorkbench() {
     setResults({})
     setPending({})
     setBulkRejections([])
+    setMappingQueue([])
     setSelectedAwb(null)
     setMobileDetailOpen(false)
   }, [])
 
-  const handleGuideFiles = React.useCallback(
-    async (awb: string, files: File[]) => {
-      if (!sorteo || files.length === 0) return
-      const file = files[0]
-      if (!isSpreadsheet(file)) {
-        toast.error(`"${file.name}" no es un archivo .xls o .xlsx.`)
-        return
-      }
-
+  const processDesgloseForAwb = React.useCallback(
+    async (awb: string, file: File, options?: ColumnParseOptions) => {
+      if (!sorteo) return
       setAwbBusy(awb, true)
       try {
-        const desglose = await readDesglose(file)
+        const desglose = await readDesglose(file, options)
         const check = checkForAwb(desglose, awb, sorteo)
 
         if (check.status === "matched") {
@@ -158,12 +190,29 @@ export function CuadreWorkbench() {
           toast.warning(check.message)
         }
       } catch (error) {
-        toast.error(`No se pudo leer ${file.name}: ${errorMessage(error)}`)
+        if (error instanceof MissingColumnsError && !options?.columnOverrides) {
+          enqueueMapping(file, error.context, awb)
+        } else {
+          toast.error(`No se pudo leer ${file.name}: ${errorMessage(error)}`)
+        }
       } finally {
         setAwbBusy(awb, false)
       }
     },
-    [sorteo, setAwbBusy, applyGuideResult]
+    [sorteo, setAwbBusy, applyGuideResult, enqueueMapping]
+  )
+
+  const handleGuideFiles = React.useCallback(
+    async (awb: string, files: File[]) => {
+      if (!sorteo || files.length === 0) return
+      const file = files[0]
+      if (!isDesgloseFile(file)) {
+        toast.error(`"${file.name}" no es un archivo .xls o .xlsx.`)
+        return
+      }
+      await processDesgloseForAwb(awb, file)
+    },
+    [sorteo, processDesgloseForAwb]
   )
 
   const handleBulkFiles = React.useCallback(
@@ -176,7 +225,7 @@ export function CuadreWorkbench() {
       const rejected: BulkRejection[] = []
 
       for (const file of files) {
-        if (!isSpreadsheet(file)) {
+        if (!isDesgloseFile(file)) {
           rejected.push({
             id: `${file.name}-${Math.random().toString(36).slice(2)}`,
             fileName: file.name,
@@ -204,12 +253,16 @@ export function CuadreWorkbench() {
             })
           }
         } catch (error) {
-          rejected.push({
-            id: `${file.name}-${Math.random().toString(36).slice(2)}`,
-            fileName: file.name,
-            reason: errorMessage(error),
-            detectedAwbs: [],
-          })
+          if (error instanceof MissingColumnsError) {
+            enqueueMapping(file, error.context, null)
+          } else {
+            rejected.push({
+              id: `${file.name}-${Math.random().toString(36).slice(2)}`,
+              fileName: file.name,
+              reason: errorMessage(error),
+              detectedAwbs: [],
+            })
+          }
         }
       }
 
@@ -238,8 +291,73 @@ export function CuadreWorkbench() {
 
       setBulkBusy(false)
     },
-    [sorteo, applyGuideResult]
+    [sorteo, applyGuideResult, enqueueMapping]
   )
+
+  const handleConfirmMapping = React.useCallback(
+    async (
+      overrides: Partial<Record<MappableColumnField, number>>,
+      remember: boolean
+    ) => {
+      const current = mappingQueue[0]
+      if (!current) return
+      setMappingQueue((prev) => prev.slice(1))
+
+      const customAliases = remember
+        ? saveColumnAliases(current.context.kind, current.context.headers, overrides)
+        : undefined
+      const options: ColumnParseOptions = {
+        columnOverrides: overrides,
+        headerRowIndex: current.context.headerRowIndex,
+        customAliases,
+      }
+
+      if (current.context.kind === "sorteo") {
+        await handleSorteoFile(current.file, options)
+        return
+      }
+
+      if (!sorteo) return
+
+      if (current.targetAwb) {
+        await processDesgloseForAwb(current.targetAwb, current.file, options)
+        return
+      }
+
+      try {
+        const desglose = await readDesglose(current.file, options)
+        const check = checkAgainstSorteo(desglose, sorteo)
+        const targetAwb = resolveMatchedAwb(check, desglose)
+        if (check.status === "matched" && targetAwb) {
+          const reconciled = applyGuideResult(sorteo, desglose, targetAwb)
+          setSelectedAwb(targetAwb)
+          if (reconciled.status === "cuadrada") {
+            toast.success(`Guía ${targetAwb} cuadrada al 100%`)
+          } else {
+            toast.warning(`Guía ${targetAwb} asignada con diferencias`)
+          }
+        } else {
+          setBulkRejections((prev) => [
+            {
+              id: `${current.file.name}-${Math.random().toString(36).slice(2)}`,
+              fileName: current.file.name,
+              reason: check.message,
+              detectedAwbs: check.detectedAwbs,
+            },
+            ...prev,
+          ])
+          toast.warning(check.message)
+        }
+      } catch (error) {
+        toast.error(`No se pudo leer ${current.file.name}: ${errorMessage(error)}`)
+      }
+    },
+    [mappingQueue, sorteo, handleSorteoFile, processDesgloseForAwb, applyGuideResult]
+  )
+
+  const handleCancelMapping = React.useCallback(() => {
+    setMappingQueue((prev) => prev.slice(1))
+  }, [])
 
   const handleAssignPending = React.useCallback(
     (fromAwb: string, toAwb: string) => {
@@ -361,13 +479,27 @@ export function CuadreWorkbench() {
     ]
   )
 
+  const activeMapping = mappingQueue[0] ?? null
+
+  const mappingDialog = activeMapping ? (
+    <ColumnMappingDialog
+      key={activeMapping.id}
+      context={activeMapping.context}
+      onConfirm={handleConfirmMapping}
+      onCancel={handleCancelMapping}
+    />
+  ) : null
+
   if (!sorteo) {
     return (
-      <SorteoUpload
-        onFile={handleSorteoFile}
-        busy={loadingSorteo}
-        error={sorteoError}
-      />
+      <>
+        <SorteoUpload
+          onFile={handleSorteoFile}
+          busy={loadingSorteo}
+          error={sorteoError}
+        />
+        {mappingDialog}
+      </>
     )
   }
 
@@ -501,6 +633,7 @@ export function CuadreWorkbench() {
           <ScrollArea className="h-full">{detailContent}</ScrollArea>
         </SheetContent>
       </Sheet>
+      {mappingDialog}
     </div>
   )
 }
