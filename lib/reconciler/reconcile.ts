@@ -176,7 +176,16 @@ function buildCheck(field: FieldKey, row: DesgloseRow, sorteoRow: SorteoRow | nu
 
 function describeCheck(check: FieldCheck): string {
   const base = `${check.label}: sistema "${check.sistemaValue}" vs sorteo "${check.sorteoValue ?? ""}"`
-  return check.whitespaceWarning ? `${base} (solo difieren espacios)` : base
+  if (check.whitespaceWarning) return `${base} (solo difieren espacios)`
+  if (
+    check.field === "awb" &&
+    check.match === false &&
+    check.sorteoValue !== null &&
+    awbKey(check.sorteoValue) === awbKey(check.sistemaValue)
+  ) {
+    return `${base} (misma guía, difiere el guion o espacios)`
+  }
+  return base
 }
 
 function emptyStats(): Record<FieldKey, FieldStat> {

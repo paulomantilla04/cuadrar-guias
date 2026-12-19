@@ -645,3 +645,31 @@ describe("flexible headers and manual column mapping", () => {
     expect(withAliases.rows[0].destino).toBe("qualitypost")
   })
 })
+
+describe("AWB hyphen and spacing tolerance", () => {
+  const SORTEO_18_PATH = `${ATT}-eb934c29-183a-4da6-a3ad-a767ccebf5b6-xlsx.xlsx`
+
+  it("matches desglose AWB with spaces instead of hyphen against LY SORTEO 18 dic", async () => {
+    const sorteo18 = await parseSorteoBuffer(readAb(SORTEO_18_PATH), "LY SORTEO 18 dic.xlsx")
+    expect(sorteo18.totalRows).toBe(4848)
+    expect(sorteo18.awbGroups.find((g) => g.awb === "417-12847870")?.expectedCount).toBe(681)
+
+    const base = desgloseFromSorteo(sorteo18, "417-12847870", "417-12847870.xls")
+    const spaced = withRows(
+      base,
+      base.rows.map((r) => ({ ...r, awb: r.awb.replace("-", "  ") })),
+    )
+
+    expect(verifyDesgloseForAwb(spaced, "417-12847870", sorteo18).status).toBe("matched")
+    const bulkMatch = matchDesgloseToSorteo(spaced, sorteo18)
+    expect(bulkMatch.status).toBe("matched")
+    expect(bulkMatch.expectedAwb).toBe("417-12847870")
+
+    const reconciled = reconcileGuide(sorteo18, spaced, "417-12847870")
+    expect(reconciled.summary.fieldStats.destino.ok).toBe(681)
+    expect(reconciled.summary.fieldStats.caja.ok).toBe(681)
+    expect(reconciled.summary.fieldStats.cn35.ok).toBe(681)
+    expect(reconciled.summary.fieldStats.awb.mismatch).toBe(681)
+    expect(reconciled.issueRows[0].reasonSummary).toContain("misma guía, difiere el guion o espacios")
+  })
+})
