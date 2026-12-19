@@ -263,6 +263,7 @@ export function buildSorteoDataset(
   const byTracking = new Map<string, SorteoRow>()
   const byTrackingLower = new Map<string, SorteoRow>()
   const rowsByAwb = new Map<string, SorteoRow[]>()
+  const awbCanonicalByKey = new Map<string, string>()
   const seenLower = new Map<string, number>()
   const duplicateTrackings: string[] = []
 
@@ -275,7 +276,13 @@ export function buildSorteoDataset(
     seenLower.set(lower, count)
     if (count === 2 && row.tracking.trim() !== "") duplicateTrackings.push(row.tracking)
 
-    const key = row.awb.trim()
+    const trimmedAwb = row.awb.trim()
+    const normAwb = awbKey(trimmedAwb)
+    let key = normAwb ? awbCanonicalByKey.get(normAwb) : undefined
+    if (!key) {
+      key = trimmedAwb
+      if (normAwb) awbCanonicalByKey.set(normAwb, key)
+    }
     let list = rowsByAwb.get(key)
     if (!list) {
       list = []

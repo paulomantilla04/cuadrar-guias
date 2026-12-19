@@ -33,7 +33,7 @@ export function normalizeHeader(value: string): string {
 }
 
 export function awbKey(value: string): string {
-  return value.trim().toLowerCase()
+  return value.replace(/[\s\u00a0\-–—]+/g, "").toLowerCase()
 }
 
 export function stripExcelExtension(fileName: string): string {
