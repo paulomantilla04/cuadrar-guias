@@ -168,7 +168,10 @@ function buildCheck(field: FieldKey, row: DesgloseRow, sorteoRow: SorteoRow | nu
     }
   }
   const sorteoValue = sorteoRow[field]
-  const match = excelTextEquals(sorteoValue, sistema)
+  const match =
+    field === "awb"
+      ? awbKey(sorteoValue) === awbKey(sistema)
+      : excelTextEquals(sorteoValue, sistema)
   const whitespaceWarning =
     !match && sorteoValue.trim().toLowerCase() === sistema.trim().toLowerCase()
   return { field, label: FIELD_LABELS[field], sistemaValue: sistema, sorteoValue, match, whitespaceWarning }
@@ -176,16 +179,7 @@ function buildCheck(field: FieldKey, row: DesgloseRow, sorteoRow: SorteoRow | nu
 
 function describeCheck(check: FieldCheck): string {
   const base = `${check.label}: sistema "${check.sistemaValue}" vs sorteo "${check.sorteoValue ?? ""}"`
-  if (check.whitespaceWarning) return `${base} (solo difieren espacios)`
-  if (
-    check.field === "awb" &&
-    check.match === false &&
-    check.sorteoValue !== null &&
-    awbKey(check.sorteoValue) === awbKey(check.sistemaValue)
-  ) {
-    return `${base} (misma guía, difiere el guion o espacios)`
-  }
-  return base
+  return check.whitespaceWarning ? `${base} (solo difieren espacios)` : base
 }
 
 function emptyStats(): Record<FieldKey, FieldStat> {
