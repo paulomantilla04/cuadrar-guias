@@ -45,6 +45,29 @@ function styleError(cell: ExcelJS.Cell) {
   cell.font = { color: { argb: ERROR_FONT }, bold: cell.font?.bold }
 }
 
+function normalizeAwbFormula(ref: string): string {
+  return `SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(${ref},"-","")," ",""),CHAR(160),"")`
+}
+
+function buildCompareFormula(
+  field: FieldKey,
+  valueRef: string,
+  sourceRef: string,
+  sorteoValue: string | null,
+  sistemaValue: string,
+  match: boolean | null,
+): string {
+  if (
+    field === "awb" &&
+    match === true &&
+    sorteoValue !== null &&
+    sorteoValue.toLowerCase() !== sistemaValue.toLowerCase()
+  ) {
+    return `${normalizeAwbFormula(valueRef)}=${normalizeAwbFormula(sourceRef)}`
+  }
+  return `${valueRef}=${sourceRef}`
+}
+
 function writeRow(ws: ExcelJS.Worksheet, item: ReconciledRow, r: number) {
   const { row } = item
   const idx = row.index.trim()
@@ -68,7 +91,14 @@ function writeRow(ws: ExcelJS.Worksheet, item: ReconciledRow, r: number) {
     const check = item.checks[field]
     const valueCell = ws.getCell(`${cols.value}${r}`)
     const compareCell = ws.getCell(`${cols.compare}${r}`)
-    const formula = `${cols.value}${r}=${cols.source}${r}`
+    const formula = buildCompareFormula(
+      field,
+      `${cols.value}${r}`,
+      `${cols.source}${r}`,
+      check.sorteoValue,
+      check.sistemaValue,
+      check.match,
+    )
 
     if (item.foundInSorteo) {
       valueCell.value = check.sorteoValue ?? ""
