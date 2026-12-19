@@ -666,10 +666,31 @@ describe("AWB hyphen and spacing tolerance", () => {
     expect(bulkMatch.expectedAwb).toBe("417-12847870")
 
     const reconciled = reconcileGuide(sorteo18, spaced, "417-12847870")
+    expect(reconciled.status).toBe("cuadrada")
+    expect(reconciled.summary.okRows).toBe(681)
     expect(reconciled.summary.fieldStats.destino.ok).toBe(681)
     expect(reconciled.summary.fieldStats.caja.ok).toBe(681)
     expect(reconciled.summary.fieldStats.cn35.ok).toBe(681)
-    expect(reconciled.summary.fieldStats.awb.mismatch).toBe(681)
-    expect(reconciled.issueRows[0].reasonSummary).toContain("misma guía, difiere el guion o espacios")
+    expect(reconciled.summary.fieldStats.awb.ok).toBe(681)
+    expect(reconciled.issueRows).toHaveLength(0)
+
+    const { buffer } = await buildSquaredGuideBuffer(reconciled)
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(buffer)
+    const ws = wb.worksheets[0]
+    expect(ws.getCell("N3").value).toMatchObject({
+      formula:
+        'SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(M3,"-","")," ",""),CHAR(160),"")=SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(C3,"-","")," ",""),CHAR(160),"")',
+      result: true,
+    })
+
+    const wrongDigit = withRows(
+      spaced,
+      spaced.rows.map((r, i) => (i === 0 ? { ...r, awb: "417  12847879" } : r)),
+    )
+    const diff = reconcileGuide(sorteo18, wrongDigit, "417-12847870")
+    expect(diff.status).toBe("con-diferencias")
+    expect(diff.summary.fieldStats.awb.mismatch).toBe(1)
+    expect(diff.issueRows[0].mismatchFields).toEqual(["awb"])
   })
 })
