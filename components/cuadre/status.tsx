@@ -124,7 +124,7 @@ export function CheckValue({
   whitespace?: boolean
   className?: string
 }) {
-  const label = match === null ? "#N/A" : match ? "TRUE" : "FALSE"
+  const label = match === null ? "#N/A" : match ? "VERDADERO" : "FALSO"
   return (
     <span
       title={whitespace ? "Diferencia solo por espacios" : undefined}

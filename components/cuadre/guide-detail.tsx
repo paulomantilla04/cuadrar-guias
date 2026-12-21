@@ -353,7 +353,7 @@ function VerificationStrip({ result }: { result: ReconciliationResult }) {
               ) : (
                 <>
                   {stat.mismatch > 0 ? (
-                    <span className={tone.bad}>{fmt(stat.mismatch)} FALSE</span>
+                    <span className={tone.bad}>{fmt(stat.mismatch)} FALSO</span>
                   ) : null}
                   {stat.mismatch > 0 && stat.na > 0 ? " · " : null}
                   {stat.na > 0 ? <span className={tone.warn}>{fmt(stat.na)} #N/A</span> : null}
