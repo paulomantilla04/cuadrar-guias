@@ -424,6 +424,62 @@ describe("export xlsx", () => {
       "Desglose_trackings_CN35_op351_2026-12-17_1840_cuadrado.xlsx",
     ])
   })
+
+  it("embeds the full Sorteo sheet and live VLOOKUP formulas when sorteo is provided", async () => {
+    const rows = op351.rows.slice(0, 3).map((r) => ({ ...r }))
+    rows[1] = { ...rows[1], tracking: "NOEXISTE999" }
+    const result = reconcileGuide(sorteo, withRows(op351, rows), AWB_A)
+
+    const { buffer } = await buildSquaredGuideBuffer(result, sorteo)
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(buffer)
+
+    expect(wb.worksheets.map((s) => s.name)).toEqual([`Desglose_${AWB_A}`, "Sorteo"])
+    const mainWs = wb.worksheets[0]
+    const sorteoWs = wb.worksheets[1]
+
+    expect(["A", "B", "C", "D", "E", "F"].map((c) => sorteoWs.getCell(`${c}1`).value)).toEqual([
+      "TRACKING NUMBER",
+      "AWB",
+      "CN35",
+      "TRACKING NUMBER",
+      "CAJA",
+      "DESTINO",
+    ])
+    expect(sorteoWs.rowCount).toBe(sorteo.totalRows + 1)
+
+    expect(mainWs.getCell("G3").value).toMatchObject({
+      formula: "VLOOKUP(D3,Sorteo!$A:$F,6,0)",
+      result: "qualitypost",
+    })
+    expect(mainWs.getCell("I3").value).toMatchObject({
+      formula: "VLOOKUP(D3,Sorteo!$A:$F,5,0)",
+      result: "CAJA ABIERTA",
+    })
+    expect(mainWs.getCell("K3").value).toMatchObject({
+      formula: "VLOOKUP(D3,Sorteo!$A:$F,3,0)",
+      result: "CSC000470062218",
+    })
+    expect(mainWs.getCell("M3").value).toMatchObject({
+      formula: "VLOOKUP(D3,Sorteo!$A:$F,2,0)",
+      result: AWB_A,
+    })
+    expect(mainWs.getCell("G4").value).toMatchObject({
+      formula: "VLOOKUP(D4,Sorteo!$A:$F,6,0)",
+      result: { error: "#N/A" },
+    })
+
+    const { blob } = await exportAllSquaredZip([result], sorteo)
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const innerBuf = await zip.file("Desglose_trackings_CN35_op351_2026-12-17_1840_cuadrado.xlsx")!.async("arraybuffer")
+    const innerWb = new ExcelJS.Workbook()
+    await innerWb.xlsx.load(innerBuf)
+    expect(innerWb.worksheets.map((s) => s.name)).toEqual([`Desglose_${AWB_A}`, "Sorteo"])
+    expect(innerWb.worksheets[0].getCell("G3").value).toMatchObject({
+      formula: "VLOOKUP(D3,Sorteo!$A:$F,6,0)",
+      result: "qualitypost",
+    })
+  })
 })
 
 describe("LY SORTEO 16 dic (raw) + 873-20720033.xls", () => {
