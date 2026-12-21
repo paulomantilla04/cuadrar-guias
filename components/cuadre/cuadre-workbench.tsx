@@ -475,7 +475,7 @@ export function CuadreWorkbench() {
       if (!result) return
       setDownloadingAwb(awb)
       try {
-        const { blob, fileName } = await exportGuide(result)
+        const { blob, fileName } = await exportGuide(result, sorteo)
         saveBlob(blob, fileName)
         toast.success(`Descargado ${fileName}`)
       } catch (error) {

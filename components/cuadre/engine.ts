@@ -118,9 +118,10 @@ export function errorTrackings(result: ReconciliationResult): string {
 }
 
 export async function exportGuide(
-  result: ReconciliationResult
+  result: ReconciliationResult,
+  sorteo: SorteoDataset
 ): Promise<{ blob: Blob; fileName: string }> {
-  const exported = await exportSquaredGuideXlsx(result)
+  const exported = await exportSquaredGuideXlsx(result, sorteo)
   return {
     blob: toBlob(exported, XLSX_MIME),
     fileName: exported.fileName || squaredFileName(result),
