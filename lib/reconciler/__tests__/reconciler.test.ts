@@ -9,11 +9,13 @@ import {
   buildErrorTrackingsList,
   buildIncidentReportText,
   buildSquaredGuideBuffer,
+  buildSummaryCardData,
   exportAllSquaredZip,
   matchDesgloseToSorteo,
   parseDesgloseBuffer,
   parseSorteoBuffer,
   reconcileGuide,
+  summaryImageFileName,
   verifyDesgloseForAwb,
   type DesgloseDataset,
   type DesgloseRow,
@@ -692,5 +694,182 @@ describe("AWB hyphen and spacing tolerance", () => {
     expect(diff.status).toBe("con-diferencias")
     expect(diff.summary.fieldStats.awb.mismatch).toBe(1)
     expect(diff.issueRows[0].mismatchFields).toEqual(["awb"])
+  })
+})
+
+describe("summary card", () => {
+  const at = new Date("2026-12-18T18:30:00Z")
+
+  function destinationTotals(s: SorteoDataset) {
+    const totals: Record<string, number> = {}
+    for (const g of s.awbGroups) {
+      for (const [name, count] of Object.entries(g.destinations)) {
+        const key = name.trim() || "Sin destino"
+        totals[key] = (totals[key] ?? 0) + count
+      }
+    }
+    return totals
+  }
+
+  it("builds a 100% squared card with TRUE checks and destination distribution", () => {
+    const results = {
+      [AWB_A]: reconcileGuide(sorteo, op351, AWB_A),
+      [AWB_B]: reconcileGuide(sorteo, desgloseFromSorteo(sorteo, AWB_B), AWB_B),
+    }
+    const card = buildSummaryCardData(sorteo, results, at)
+
+    expect(card).toMatchObject({
+      fileName: SORTEO_NAME,
+      generatedAt: at,
+      allSquared: true,
+      status: "cuadrado-100",
+      totalGuides: 2,
+      loadedGuides: 2,
+      squaredGuides: 2,
+      guidesWithIssues: 0,
+      pendingGuides: 0,
+      totalExpectedTrackings: 956,
+      validatedTrackings: 956,
+      totalLoadedTrackings: 956,
+      totalTrueChecks: 956 * 4,
+      totalPossibleChecks: 956 * 4,
+      totalDiscrepancies: 0,
+      overallPercent: 100,
+    })
+    expect(card.guides).toEqual([
+      { awb: AWB_A, expectedCount: 434, loadedCount: 434, okRows: 434, issueCount: 0, missingCount: 0, state: "cuadrada", percent: 100 },
+      { awb: AWB_B, expectedCount: 522, loadedCount: 522, okRows: 522, issueCount: 0, missingCount: 0, state: "cuadrada", percent: 100 },
+    ])
+
+    const totals = destinationTotals(sorteo)
+    expect(card.destinations.map((d) => [d.name, d.count])).toEqual(
+      Object.entries(totals).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+    )
+    expect(card.destinations.reduce((acc, d) => acc + d.count, 0)).toBe(956)
+    for (let i = 1; i < card.destinations.length; i++) {
+      expect(card.destinations[i - 1].count).toBeGreaterThanOrEqual(card.destinations[i].count)
+    }
+    const shareSum = card.destinations.reduce((acc, d) => acc + d.share, 0)
+    expect(shareSum).toBeGreaterThan(99.5)
+    expect(shareSum).toBeLessThan(100.5)
+    expect(card.destinations[0].share).toBeCloseTo((card.destinations[0].count / 956) * 100, 1)
+  })
+
+  it("builds a partial card when guides are pending", () => {
+    const card = buildSummaryCardData(sorteo, { [AWB_A]: reconcileGuide(sorteo, op351, AWB_A) }, at)
+
+    expect(card.allSquared).toBe(false)
+    expect(card.status).toBe("parcial")
+    expect(card).toMatchObject({ loadedGuides: 1, squaredGuides: 1, pendingGuides: 1, guidesWithIssues: 0 })
+    expect(card.validatedTrackings).toBe(434)
+    expect(card.totalTrueChecks).toBe(434 * 4)
+    expect(card.totalPossibleChecks).toBe(434 * 4)
+    expect(card.totalDiscrepancies).toBe(0)
+    expect(card.overallPercent).toBe(Math.round((434 / 956) * 1000) / 10)
+    expect(card.overallPercent).toBeLessThan(100)
+    expect(card.guides[0]).toMatchObject({ state: "cuadrada", percent: 100 })
+    expect(card.guides[1]).toEqual({
+      awb: AWB_B,
+      expectedCount: 522,
+      loadedCount: 0,
+      okRows: 0,
+      issueCount: 0,
+      missingCount: 0,
+      state: "pendiente",
+      percent: 0,
+    })
+  })
+
+  it("builds a card with discrepancies and never rounds up to 100%", () => {
+    const base = desgloseFromSorteo(sorteo, AWB_B)
+    const rows = base.rows.map((r) => ({ ...r }))
+    rows.splice(20, 1)
+    rows[0] = { ...rows[0], destino: "Otro destino" }
+    const withIssues = reconcileGuide(sorteo, withRows(base, rows), AWB_B)
+    const card = buildSummaryCardData(
+      sorteo,
+      { [AWB_A]: reconcileGuide(sorteo, op351, AWB_A), [AWB_B]: withIssues },
+      at,
+    )
+
+    expect(card.allSquared).toBe(false)
+    expect(card.status).toBe("con-diferencias")
+    expect(card).toMatchObject({ loadedGuides: 2, squaredGuides: 1, guidesWithIssues: 1, pendingGuides: 0 })
+    expect(card.totalDiscrepancies).toBe(2)
+    expect(card.validatedTrackings).toBe(434 + 520)
+    expect(card.totalLoadedTrackings).toBe(434 + 521)
+    expect(card.totalPossibleChecks).toBe((434 + 521) * 4)
+    expect(card.totalTrueChecks).toBe((434 + 521) * 4 - 1)
+    expect(card.overallPercent).toBe(99.8)
+
+    const guideB = card.guides[1]
+    expect(guideB).toMatchObject({
+      awb: AWB_B,
+      state: "con-diferencias",
+      expectedCount: 522,
+      loadedCount: 521,
+      okRows: 520,
+      issueCount: 1,
+      missingCount: 1,
+      percent: 99.6,
+    })
+
+    const nearlyAll = base.rows.map((r) => ({ ...r }))
+    nearlyAll.splice(0, 1)
+    const single = buildSummaryCardData(
+      sorteo,
+      { [AWB_B]: reconcileGuide(sorteo, withRows(base, nearlyAll), AWB_B) },
+      at,
+    )
+    expect(single.guides[1].percent).toBe(99.8)
+    expect(single.guides[1].percent).toBeLessThan(100)
+
+    const bigBase = desgloseFromSorteo(sorteo, AWB_B)
+    const bigRows = [...bigBase.rows, { ...bigBase.rows[0], rowNumber: 9999, index: "9999" }]
+    const dup = buildSummaryCardData(sorteo, { [AWB_B]: reconcileGuide(sorteo, withRows(bigBase, bigRows), AWB_B) }, at)
+    expect(dup.guides[1].state).toBe("con-diferencias")
+    expect(dup.guides[1].percent).toBe(99.8)
+  })
+
+  it("caps per-guide and overall percentages at 99.9 when not fully squared", () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => ({
+      rowNumber: i + 2,
+      awb: "111-22223333",
+      cn35: "CN1",
+      tracking: `TRK${i}`,
+      caja: "CAJA ABIERTA",
+      destino: "qualitypost",
+    }))
+    const big: SorteoDataset = {
+      ...sorteo,
+      fileName: "Big.xlsx",
+      totalRows: rows.length,
+      awbGroups: [
+        {
+          awb: "111-22223333",
+          expectedCount: rows.length,
+          uniqueTrackingCount: rows.length,
+          destinations: { qualitypost: rows.length },
+          cn35Count: 1,
+          duplicateTrackingsInSorteo: [],
+        },
+      ],
+      byTracking: new Map(rows.map((r) => [r.tracking, r])),
+      byTrackingLower: new Map(rows.map((r) => [r.tracking.toLowerCase(), r])),
+      rowsByAwb: new Map([["111-22223333", rows]]),
+    }
+    const d = desgloseFromSorteo(big, "111-22223333")
+    const r = reconcileGuide(big, withRows(d, d.rows.slice(1)), "111-22223333")
+    expect(r.status).toBe("con-diferencias")
+    const card = buildSummaryCardData(big, { "111-22223333": r }, at)
+    expect(card.guides[0].percent).toBe(99.9)
+    expect(card.overallPercent).toBe(99.9)
+    expect(card.status).toBe("con-diferencias")
+  })
+
+  it("names the PNG after the Sorteo file", () => {
+    expect(summaryImageFileName("LY SORTEO 16 dic.xlsx")).toBe("LY SORTEO 16 dic_resumen.png")
+    expect(summaryImageFileName("sorteo.XLS")).toBe("sorteo_resumen.png")
+    expect(summaryImageFileName("")).toBe("sorteo_resumen.png")
   })
 })
