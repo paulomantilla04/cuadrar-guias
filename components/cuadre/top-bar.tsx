@@ -5,6 +5,7 @@ import {
   RiArrowGoBackLine,
   RiDownload2Line,
   RiFileExcel2Line,
+  RiImageLine,
   RiLoader4Line,
   RiMoonLine,
   RiSunLine,
@@ -73,6 +74,7 @@ export function TopBar({
   squaredGuides,
   exportingAll,
   onDownloadAll,
+  onOpenSummary,
   onReset,
 }: {
   sorteo: SorteoDataset
@@ -81,9 +83,11 @@ export function TopBar({
   squaredGuides: number
   exportingAll: boolean
   onDownloadAll: () => void
+  onOpenSummary: () => void
   onReset: () => void
 }) {
   const [confirmOpen, setConfirmOpen] = React.useState(false)
+  const allSquared = totalGuides > 0 && squaredGuides === totalGuides
   const percent = totalGuides > 0 ? (squaredGuides / totalGuides) * 100 : 0
 
   return (
@@ -94,9 +98,15 @@ export function TopBar({
             Cuadre de Guías
           </span>
           <Separator orientation="vertical" className="h-4" />
-          <Badge variant="secondary" className="min-w-0 normal-case tracking-normal">
+          <Badge
+            variant="secondary"
+            className="min-w-0 tracking-normal normal-case"
+          >
             <RiFileExcel2Line />
-            <span className="truncate font-mono text-xs font-normal" title={sorteo.fileName}>
+            <span
+              className="truncate font-mono text-xs font-normal"
+              title={sorteo.fileName}
+            >
               {sorteo.fileName}
             </span>
           </Badge>
@@ -117,18 +127,45 @@ export function TopBar({
           </div>
           <div className="hidden items-baseline gap-1.5 sm:flex">
             <dt className="text-muted-foreground">Trackings</dt>
-            <dd className="font-mono font-medium tabular-nums">{fmt(sorteo.totalRows)}</dd>
+            <dd className="font-mono font-medium tabular-nums">
+              {fmt(sorteo.totalRows)}
+            </dd>
           </div>
         </dl>
 
         <div className="ml-auto flex items-center gap-2">
           <Button
             size="sm"
+            variant="outline"
+            disabled={loadedGuides === 0}
+            onClick={onOpenSummary}
+            data-ready={allSquared}
+            className="relative data-[ready=true]:border-emerald-600/60 dark:data-[ready=true]:border-emerald-400/50"
+          >
+            <RiImageLine data-icon="inline-start" />
+            Resumen (.png)
+            {allSquared ? (
+              <span
+                aria-hidden
+                className="absolute -top-1 -right-1 size-2 bg-emerald-600 ring-2 ring-background dark:bg-emerald-400"
+              />
+            ) : null}
+            {allSquared ? (
+              <span className="sr-only">
+                Sorteo 100% cuadrado, listo para compartir
+              </span>
+            ) : null}
+          </Button>
+          <Button
+            size="sm"
             disabled={loadedGuides === 0 || exportingAll}
             onClick={onDownloadAll}
           >
             {exportingAll ? (
-              <RiLoader4Line data-icon="inline-start" className="animate-spin" />
+              <RiLoader4Line
+                data-icon="inline-start"
+                className="animate-spin"
+              />
             ) : (
               <RiDownload2Line data-icon="inline-start" />
             )}
@@ -137,7 +174,9 @@ export function TopBar({
           <Button
             size="sm"
             variant="outline"
-            onClick={() => (loadedGuides > 0 ? setConfirmOpen(true) : onReset())}
+            onClick={() =>
+              loadedGuides > 0 ? setConfirmOpen(true) : onReset()
+            }
           >
             <RiArrowGoBackLine data-icon="inline-start" />
             Cambiar sorteo
@@ -157,12 +196,17 @@ export function TopBar({
           <DialogHeader>
             <DialogTitle>¿Cambiar el Sorteo?</DialogTitle>
             <DialogDescription>
-              Se descartarán {loadedGuides === 1 ? "la guía cargada" : `las ${loadedGuides} guías cargadas`} y
-              sus resultados. Descarga antes lo que necesites.
+              Se descartarán{" "}
+              {loadedGuides === 1
+                ? "la guía cargada"
+                : `las ${loadedGuides} guías cargadas`}{" "}
+              y sus resultados. Descarga antes lo que necesites.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>Cancelar</DialogClose>
+            <DialogClose render={<Button variant="outline" />}>
+              Cancelar
+            </DialogClose>
             <Button
               variant="destructive"
               onClick={() => {

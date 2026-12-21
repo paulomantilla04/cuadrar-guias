@@ -6,6 +6,7 @@ import { toast } from "sonner"
 
 import {
   MissingColumnsError,
+  buildSummaryCardData,
   type ColumnMappingContext,
   type ColumnParseOptions,
   type DesgloseDataset,
@@ -50,6 +51,7 @@ import {
 } from "./guide-list"
 import { SorteoUpload } from "./sorteo-upload"
 import { plural } from "./status"
+import { SummaryCardDialog } from "./summary-card-dialog"
 import { TopBar } from "./top-bar"
 
 interface BulkRejection {
@@ -71,17 +73,58 @@ export function CuadreWorkbench() {
   const [loadingSorteo, setLoadingSorteo] = React.useState(false)
   const [sorteoError, setSorteoError] = React.useState<string | null>(null)
 
-  const [results, setResults] = React.useState<Record<string, ReconciliationResult>>({})
+  const [results, setResults] = React.useState<
+    Record<string, ReconciliationResult>
+  >({})
   const [pending, setPending] = React.useState<Record<string, PendingFile>>({})
   const [selectedAwb, setSelectedAwb] = React.useState<string | null>(null)
   const [mobileDetailOpen, setMobileDetailOpen] = React.useState(false)
 
   const [busyAwbs, setBusyAwbs] = React.useState<Set<string>>(() => new Set())
   const [bulkBusy, setBulkBusy] = React.useState(false)
-  const [bulkRejections, setBulkRejections] = React.useState<BulkRejection[]>([])
+  const [bulkRejections, setBulkRejections] = React.useState<BulkRejection[]>(
+    []
+  )
   const [mappingQueue, setMappingQueue] = React.useState<MappingQueueItem[]>([])
-  const [downloadingAwb, setDownloadingAwb] = React.useState<string | null>(null)
+  const [downloadingAwb, setDownloadingAwb] = React.useState<string | null>(
+    null
+  )
   const [exportingAll, setExportingAll] = React.useState(false)
+  const [summaryOpen, setSummaryOpen] = React.useState(false)
+  const [summaryOpenedAt, setSummaryOpenedAt] = React.useState<Date | null>(
+    null
+  )
+  const celebratedSorteoRef = React.useRef<SorteoDataset | null>(null)
+
+  const openSummary = React.useCallback(() => {
+    setSummaryOpenedAt(new Date())
+    setSummaryOpen(true)
+  }, [])
+
+  const summaryData = React.useMemo(
+    () =>
+      sorteo && summaryOpenedAt
+        ? buildSummaryCardData(sorteo, results, summaryOpenedAt)
+        : null,
+    [sorteo, results, summaryOpenedAt]
+  )
+
+  const allSquared = React.useMemo(() => {
+    if (!sorteo || sorteo.awbGroups.length === 0) return false
+    return sorteo.awbGroups.every((g) => results[g.awb]?.status === "cuadrada")
+  }, [sorteo, results])
+
+  React.useEffect(() => {
+    if (!sorteo || !allSquared) return
+    if (celebratedSorteoRef.current === sorteo) return
+    celebratedSorteoRef.current = sorteo
+    const total = sorteo.awbGroups.length
+    toast.success("Sorteo 100% cuadrado", {
+      description: `${plural(total, "guía", "guías")} · todo VERDADERO`,
+      duration: 10000,
+      action: { label: "Ver resumen", onClick: openSummary },
+    })
+  }, [sorteo, allSquared, openSummary])
 
   const enqueueMapping = React.useCallback(
     (file: File, context: ColumnMappingContext, targetAwb: string | null) => {
@@ -163,6 +206,8 @@ export function CuadreWorkbench() {
     setMappingQueue([])
     setSelectedAwb(null)
     setMobileDetailOpen(false)
+    setSummaryOpen(false)
+    setSummaryOpenedAt(null)
   }, [])
 
   const processDesgloseForAwb = React.useCallback(
@@ -304,7 +349,11 @@ export function CuadreWorkbench() {
       setMappingQueue((prev) => prev.slice(1))
 
       const customAliases = remember
-        ? saveColumnAliases(current.context.kind, current.context.headers, overrides)
+        ? saveColumnAliases(
+            current.context.kind,
+            current.context.headers,
+            overrides
+          )
         : undefined
       const options: ColumnParseOptions = {
         columnOverrides: overrides,
@@ -349,10 +398,18 @@ export function CuadreWorkbench() {
           toast.warning(check.message)
         }
       } catch (error) {
-        toast.error(`No se pudo leer ${current.file.name}: ${errorMessage(error)}`)
+        toast.error(
+          `No se pudo leer ${current.file.name}: ${errorMessage(error)}`
+        )
       }
     },
-    [mappingQueue, sorteo, handleSorteoFile, processDesgloseForAwb, applyGuideResult]
+    [
+      mappingQueue,
+      sorteo,
+      handleSorteoFile,
+      processDesgloseForAwb,
+      applyGuideResult,
+    ]
   )
 
   const handleCancelMapping = React.useCallback(() => {
@@ -506,7 +563,9 @@ export function CuadreWorkbench() {
   const totalGuides = sorteo.awbGroups.length
   const loadedResults = Object.values(results)
   const loadedGuides = loadedResults.length
-  const squaredGuides = loadedResults.filter((r) => r.status === "cuadrada").length
+  const squaredGuides = loadedResults.filter(
+    (r) => r.status === "cuadrada"
+  ).length
 
   const selectedGroup =
     sorteo.awbGroups.find((g) => g.awb === selectedAwb) ??
@@ -545,6 +604,7 @@ export function CuadreWorkbench() {
         squaredGuides={squaredGuides}
         exportingAll={exportingAll}
         onDownloadAll={handleDownloadAll}
+        onOpenSummary={openSummary}
         onReset={handleReset}
       />
 
@@ -634,6 +694,11 @@ export function CuadreWorkbench() {
         </SheetContent>
       </Sheet>
       {mappingDialog}
+      <SummaryCardDialog
+        open={summaryOpen}
+        onOpenChange={setSummaryOpen}
+        data={summaryData}
+      />
     </div>
   )
 }
